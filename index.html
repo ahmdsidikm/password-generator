@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auto Password Sync - Supabase</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;800&display=swap');
+        body { font-family: 'JetBrains+Mono', monospace; }
+        .timer-ring { transition: stroke-dashoffset 1s linear; }
+        
+        .copy-success {
+            animation: bounce 0.5s ease-in-out;
+        }
+        @keyframes bounce {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white min-h-screen flex items-center justify-center p-4">
+
+    <div class="max-w-md w-full bg-slate-800 rounded-3xl p-8 shadow-2xl border border-slate-700 text-center">
+        <h1 class="text-xl font-bold mb-6 text-slate-400 tracking-widest uppercase">Dynamic Access Key</h1>
+        
+        <div class="relative group mb-8">
+            <div id="password-display" class="text-4xl md:text-5xl font-extrabold tracking-widest py-6 bg-slate-900 rounded-2xl border-2 border-indigo-500 text-indigo-400 shadow-[0_0_20px_rgba(99,102,241,0.3)]">
+                ------
+            </div>
+            
+            <button onclick="copyToClipboard()" id="copy-btn" class="absolute right-4 top-1/2 -translate-y-1/2 p-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition-all active:scale-90 shadow-lg group-hover:scale-105 flex items-center justify-center" title="Salin Password">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m-6 9h6m-3-3l3 3-3 3" />
+                </svg>
+            </button>
+        </div>
+
+        <div id="copy-toast" class="hidden fixed top-10 left-1/2 -translate-x-1/2 bg-green-500 text-white px-6 py-2 rounded-full font-bold shadow-xl z-50">
+            Berhasil Disalin!
+        </div>
+
+        <div class="flex flex-col items-center gap-4">
+            <div class="relative inline-flex items-center justify-center">
+                <svg class="w-16 h-16 transform -rotate-90">
+                    <circle cx="32" cy="32" r="28" stroke="currentColor" stroke-width="4" fill="transparent" class="text-slate-700" />
+                    <circle id="timer-bar" cx="32" cy="32" r="28" stroke="currentColor" stroke-width="4" fill="transparent" stroke-dasharray="175.9" stroke-dashoffset="0" class="text-indigo-500 timer-ring" />
+                </svg>
+                <span id="seconds-text" class="absolute text-sm font-bold">30s</span>
+            </div>
+            <p id="status-message" class="text-xs text-slate-500 italic">Menginisialisasi...</p>
+        </div>
+
+        <div class="mt-8 pt-6 border-t border-slate-700 text-left">
+            <h2 class="text-xs font-bold text-slate-500 uppercase mb-3">Log Aktivitas:</h2>
+            <div id="log-container" class="text-[10px] space-y-1 h-24 overflow-y-auto font-mono text-slate-400 bg-slate-900/50 p-2 rounded-lg">
+                <div>Sistem siap.</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Perbaikan Key (Menghapus typo 'roleDES' dari versi sebelumnya)
+        const SUPABASE_URL = "https://qzdvdfebkzlwkhvxwsju.supabase.co";
+        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF6ZHZkZmVia3psd2todnh3c2p1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3MzcyMTA4OTksImV4cCI6MjA1Mjc4Njg5OX0.Z9XKmX49vu0kZwn6YMom8QeLNNdKQMXCIkxcIoHKQFs";
+        const TABLE_NAME = "active_passwords";
+        
+        let timeLeft = 30;
+        const CIRCUMFERENCE = 2 * Math.PI * 28;
+
+        function addLog(msg, isError = false) {
+            const container = document.getElementById('log-container');
+            const entry = document.createElement('div');
+            entry.className = isError ? "text-red-400" : "";
+            entry.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            container.prepend(entry);
+        }
+
+        function copyToClipboard() {
+            const password = document.getElementById('password-display').textContent.trim();
+            if (password === "------") return;
+
+            const el = document.createElement('textarea');
+            el.value = password;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+
+            const toast = document.getElementById('copy-toast');
+            toast.classList.remove('hidden');
+            setTimeout(() => toast.classList.add('hidden'), 2000);
+            addLog("Password disalin.");
+        }
+
+        async function syncPassword() {
+            // Generate password 6 digit
+            const charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            let newPass = "";
+            for (let i = 0; i < 6; i++) newPass += charset.charAt(Math.floor(Math.random() * charset.length));
+            
+            document.getElementById('password-display').textContent = newPass;
+            document.getElementById('status-message').textContent = "Sinkronisasi ke database...";
+
+            try {
+                // 1. Hapus data lama (DELETE)
+                const deleteRes = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE_NAME}?id=not.is.null`, {
+                    method: 'DELETE',
+                    headers: {
+                        'apikey': SUPABASE_KEY,
+                        'Authorization': `Bearer ${SUPABASE_KEY}`,
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                if (!deleteRes.ok) throw new Error(`Hapus gagal: ${deleteRes.statusText}`);
+
+                // 2. Kirim data baru (POST)
+                const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE_NAME}`, {
+                    method: 'POST',
+                    headers: {
+                        'apikey': SUPABASE_KEY,
+                        'Authorization': `Bearer ${SUPABASE_KEY}`,
+                        'Content-Type': 'application/json',
+                        'Prefer': 'return=minimal'
+                    },
+                    body: JSON.stringify({ code: newPass })
+                });
+
+                if (insertRes.ok) {
+                    document.getElementById('status-message').textContent = "Berhasil Terkirim";
+                    addLog(`Password baru aktif: ${newPass}`);
+                } else {
+                    const errDetail = await insertRes.text();
+                    throw new Error(`Kirim gagal: ${errDetail}`);
+                }
+            } catch (err) {
+                console.error("Supabase Error:", err);
+                document.getElementById('status-message').textContent = "Gagal Sinkron!";
+                addLog(`ERROR: ${err.message}`, true);
+            }
+        }
+
+        function updateTimer() {
+            timeLeft--;
+            const timerBar = document.getElementById('timer-bar');
+            const secondsText = document.getElementById('seconds-text');
+            
+            const offset = CIRCUMFERENCE - (timeLeft / 30) * CIRCUMFERENCE;
+            timerBar.style.strokeDashoffset = offset;
+            secondsText.textContent = `${timeLeft}s`;
+
+            if (timeLeft <= 0) {
+                timeLeft = 30;
+                syncPassword();
+            }
+        }
+
+        window.onload = () => {
+            syncPassword();
+            setInterval(updateTimer, 1000);
+        };
+    </script>
+</body>
+</html>
